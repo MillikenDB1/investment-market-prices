@@ -1,0 +1,54 @@
+name: Synthetic CSV Publishing Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-test-csv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out public test repository
+        uses: actions/checkout@v4
+      - name: Append next synthetic test record
+        run: |
+          python3 - <<'PY'
+          import csv
+          from datetime import date, timedelta
+          from pathlib import Path
+
+          path = Path('connection-test.csv')
+          if not path.is_file():
+              raise SystemExit('Missing connection-test.csv')
+          with path.open(newline='', encoding='utf-8-sig') as f:
+              reader = csv.DictReader(f)
+              if reader.fieldnames != ['Date', 'TestID', 'TestValue']:
+                  raise SystemExit('Unexpected CSV columns')
+              rows = list(reader)
+          if not rows:
+              raise SystemExit('CSV has no test rows')
+          if any(row['TestID'] != 'TEST_A' for row in rows):
+              raise SystemExit('Unexpected test identifier')
+          dates = [date.fromisoformat(row['Date']) for row in rows]
+          values = [int(row['TestValue']) for row in rows]
+          if len(set(dates)) != len(dates):
+              raise SystemExit('Duplicate dates in test CSV')
+          next_date = max(dates) + timedelta(days=1)
+          next_value = max(values) + 1
+          rows.append({'Date': next_date.isoformat(), 'TestID': 'TEST_A', 'TestValue': str(next_value)})
+          rows.sort(key=lambda r: r['Date'])
+          with path.open('w', newline='', encoding='utf-8') as f:
+              writer = csv.DictWriter(f, fieldnames=['Date', 'TestID', 'TestValue'])
+              writer.writeheader()
+              writer.writerows(rows)
+          print(f'Added SYNTHETIC record for {next_date}; {len(rows)} total rows')
+          PY
+      - name: Commit synthetic test data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add connection-test.csv
+          git commit -m "Update synthetic CSV test data"
+          git push
